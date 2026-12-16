@@ -1,0 +1,368 @@
+---
+title: "Final Project"
+subtitle: "Airbnb Listings in Washington, DC"
+author: "Hafsa Hayat, Alexandra Lailas, Tariq Firozvi, Darius Kamrad"
+format: pdf
+execute:
+  eval: true
+---
+
+```{r}
+#| label: setup
+
+# Step 1: Import the data
+
+library(tidyverse)
+
+reviews <- read.csv("data/Reviews.csv")
+
+listings <- read.csv("data/Listings.csv")
+
+# Step 2: observe dimensions and structure
+dim(reviews)
+# 2360 rows, 3 columns
+str(reviews)
+
+dim(listings)
+# 1931 rows, 13 columns
+str(listings)
+
+#Step 3: combined the datasets as airbnb
+airbnb <- inner_join(listings, reviews, by = c("id" = "listing_id"))
+
+airbnb$room_type[airbnb$room_type == ""] <- NA
+# need to fill in blank rows with NA before proceeding
+
+summary(airbnb)
+#2 NAs for bed, 40 for room_type, 63 NAs for avg_rating
+
+rows_before <- nrow(airbnb)
+rows_before #1931 rows
+
+#counting amount of rows in airbnb before filtering
+
+airbnb <-filter(airbnb,
+                !is.na(room_type) & !is.na(beds) &
+                  !is.na(bathrooms) & !is.na(host_acceptance_rate) &
+                  !is.na(avg_rating)
+)
+
+# the code above is telling R to only keep the airbnb listings
+# where room_type, beds, bathrooms, host_acceptance_rate,
+# and avg_rating are all present
+
+rows_after <- nrow(airbnb)
+rows_after #1830
+# counting how many rows before and after removing NAs
+
+dim(airbnb)
+mean(airbnb$price)
+str(airbnb)
+summary(airbnb)
+
+airbnb$room_type <- factor(airbnb$room_type)
+airbnb$neighborhood <- factor(airbnb$neighborhood)
+airbnb$superhost <- factor(airbnb$superhost)
+```
+```{r}
+airbnb <- airbnb |>
+  mutate(bathrooms = case_when(
+    bathrooms == "1 bath" ~ 1,
+    bathrooms == "1 private bath" ~ 1,
+    bathrooms == "1 shared bath" ~ 1,
+    bathrooms == "1.5 baths" ~ 1.5,
+    bathrooms == "1.5 shared baths" ~ 1.5,
+    bathrooms == "2 baths" ~ 2,
+    bathrooms == "2 shared baths" ~ 2,
+    bathrooms == "2.5 baths" ~ 2.5,
+    bathrooms == "2.5 shared baths" ~ 2.5,
+    bathrooms == "3 baths" ~ 3,
+    bathrooms == "3 shared baths" ~ 3,
+    bathrooms == "3.5 baths" ~ 3.5,
+    bathrooms == "4 baths" ~ 4,
+    bathrooms == "4.5 baths" ~ 4.5,
+    bathrooms == "4.5 shared baths" ~ 4.5,
+    bathrooms == "5 baths" ~ 5,
+    bathrooms == "Shared half-bath" ~ 0.5,
+  ))
+```
+
+```{r}
+# Question 1: Report your exploratory analysis of the data.
+# This can include data visualization, summary tables, changes made
+# to the data, or any other insightful findings about the data.
+
+neighborhood_summary <- summarize(airbnb,
+                                  n_listings = n(), #number of rows
+                                  avg_price = mean(price),
+                                  median_price = median(price),
+                                  sd_price = sd(price),
+                                  .by = neighborhood
+)
+
+neighborhood_summary <- arrange(neighborhood_summary, desc(avg_price))
+neighborhood_summary
+
+
+table(airbnb$neighborhood)
+table(airbnb$room_type)
+
+slice_max(airbnb, price, n = 10)
+# 2 outliers so we need to set xlim to 1500
+
+hist(airbnb$price,
+     xlim = c(0,1500) , breaks = 2000,
+     main = "Distribution of Airbnb Listing Prices",
+     xlab = "Price")
+
+# needed to set limits on the axis, otherwise the graphs were very skewed
+
+summary(airbnb$price)
+# prices range from $10 to $50,000
+
+ggplot(airbnb, aes(x = room_type, y = price, fill = room_type)) +
+  geom_boxplot(alpha = 0.6) +
+  labs(title = "Price by Room Type and Neighborhood",
+       x = "Room type", y = "Price per night (USD)") +
+  ylim(0,500)
+# removed 18 rows that are outside the range
+
+```
+
+```{r}
+# Question 2: Which combination of neighborhood and room type has the
+# highest average price? Which one has the lowest? Which combination has the
+# highest variability? Which combination has the lowest?
+
+room_summary <- summarize(airbnb,
+                          n_listings = n(),
+                          avg_price = mean(price),
+                          sd_price = sd(price),
+                          .by = c(neighborhood, room_type)
+)
+room_summary <- arrange(room_summary, avg_price)
+HighestAvgPrice <- slice_max(room_summary, avg_price, n = 1)
+HighestAvgPrice
+# Answer: A hotel room in Kalorama Heights has the highest average price.
+
+LowestAvgPrice <- slice_min(room_summary, avg_price, n = 1)
+LowestAvgPrice
+# Answer: A shared room in Capitol Hill has the lowest average price.
+
+highestvariability <- filter(room_summary, !is.na(sd_price))
+highestvariability <- slice_max(highestvariability, sd_price, n = 1)
+highestvariability
+# The Georgetown, entire home/apt, has the highest variability at 179.9303.
+
+lowestvariability <- filter(room_summary, !is.na(sd_price))
+lowestvariability <- slice_min(lowestvariability, sd_price, n = 1)
+lowestvariability
+# Kalorama has the lowest variability at 0.
+
+```
+
+```{r}
+# Question 3: Write an R function that takes three arguments: a confidence level,
+# the name of a numerical variable, and a data frame. The function should return
+# the confidence interval for the average value of the specified variable at the
+# given confidence level. Apply this function to compute a 95% confidence interval
+# for the average price of the listings in the dataset. Provide an interpretation
+# of the computed confidence interval in the context of the Airbnb listings.
+
+conf_interval <- function(conf_level, var_name, data) {
+
+nlistings <- length(airbnb$price)
+# how many listings
+xbar <- mean(airbnb$price)
+# actual average price
+spread <- sd(airbnb$price)
+# actual spread of prices
+se <- spread / sqrt(nlistings)
+# standard error
+alpha <- 1 - 0.95
+# 0.05
+t_val <- qt(1 - alpha/2, df = nlistings - 1)
+# t multiplier
+MOE <- t_val * se
+c(lower = xbar - MOE, point_estimate = xbar, upper = xbar + MOE)
+}
+ci <- conf_interval(0.95, "price", airbnb)
+ci
+
+#Lower point was 146.8682
+#Point estimate was 222.4956
+#upper 298.1231
+
+# Answer: We are 95% confident that the average price of Airbnb listings in
+# Washington, DC is between $146.87 and $298.12.
+```
+
+```{r}
+# Question 4: Test whether the average price of all listings in the population
+# is more than $200 (at 95% level of confidence). What is the statistical
+# conclusion based on this result? Is this conclusion in line with the
+# estimated confidence interval reported in question 3?
+
+#Step 1: from stats, Inference (slide 29)
+
+price_test <- t.test(airbnb$price, mu = 200)
+price_test
+#T test is 0.58338
+
+sample_average_price <- price_test$estimate
+sample_average_price
+# Mean of X is 222.4956
+# check if that average is above 200
+
+is_above_200 <- sample_average_price > 200
+is_above_200
+# True
+
+# pull out the two sided p value the test gave us
+two_sided_p_value <- price_test$p.value
+two_sided_p_value
+
+# since we only care about one direction, and we confirmed
+# it earlier that the sample average is already above 200, we can cut
+# the two sided p value in half to get the correct one sided p value
+
+one_sided_p_value <- two_sided_p_value / 2
+one_sided_p_value
+# 0.2798534 is each of the tails in the distribution
+
+# compare the one sided p value to our significance level
+alpha_level <- 0.05
+reject_null <- one_sided_p_value < alpha_level
+reject_null
+
+# As the one-sided p-value of 0.2799 is greater than 0.05,
+# we fail to reject the null hypothesis. There is insufficient evidence
+# to conclude that the population mean price is greater than $200.
+
+# This conclusion is consistent with the confidence interval from Question 3
+# because the interval from $146.87 to $298.12 contains $200.
+
+```
+
+```{r}
+# Question 5: Visualize price to test for normality and comment on the results
+#original distribution because the filter (price<= 1500 hides the two largest outliers)
+price_plot <- filter(airbnb, price <= 1500)
+
+hist(price_plot$price,
+     main = "Distribution of Airbnb Listing Prices",
+     xlab = "Price")
+#from class 4 slides 22
+#Histogram of Airbnb listing prices the frequency is our y value and the price is X
+# The distribution is strongly right-skewed and contains extreme outliers.
+# Therefore, the price data do not appear to follow a normal distribution,
+# indicating a violation of the normality assumption
+
+```
+
+```{r}
+# Question 6: What's the best simple linear regression model for the "price" of
+# the listings based on R-squared and residual standard error? Compare/present
+# the results of the tested models as a table in your report.
+
+#Listing all of the variables we want that affect the price of airbnb listings
+predictors <- c("beds", "bathrooms", "host_acceptance_rate",
+                "avg_rating", "room_type", "neighborhood", "superhost", "accommodates")
+
+#Make an empty table to store the results and put
+#NA for R squared and RSE #and call the variables into a data frame
+results <- data.frame(predictor = predictors,
+                      r_squared = NA,
+                      rse = NA)
+#Loop each variable we put in predictors to build the regression
+for (i in 1:length(predictors)) {
+  f <- as.formula(paste0("price ~ ", predictors[i]))
+  m <- lm(f, data = airbnb)
+  results$r_squared[i] <- summary(m)$r.squared
+  results$rse[i] <- summary(m)$sigma
+}
+# In class 6 regression slide 13 we used f and m to
+#build our regression model as follows
+results <- results[order(-results$r_squared), ]
+results
+#Sort the table so the highest R squared is up top
+
+# The simple regression model using room_type is the best of the tested models.
+# It has the highest R-squared and the lowest residual standard error.
+# Therefore, room type explains more price variation than the other predictors
+# when each predictor is tested separately.
+
+```
+
+```{r}
+# Question 7: Implement a multiple linear regression model for the "price" of
+# the listings. Report the regression coefficients and measures of fit, and
+# write an interpretation of the regression coefficients in the context of
+# this model. Are there any violations of model assumptions?
+
+# Build a model using every variable from class 6 slide 23
+model <- lm(price ~ beds + bathrooms + host_acceptance_rate +
+              avg_rating + room_type + neighborhood + superhost + accommodates
+            , data = airbnb)
+# Print the summary of the coefficients and r squared
+summary(model)
+summary(model)$coefficients
+# percentage of price variation
+summary(model)$r.squared #0.1874437
+summary(model)$adj.r.squared #0.1793675
+# RSE so how much the estimates are off by
+summary(model)$sigma #1494.32
+plot(model)
+
+# refer to class 6 live code
+
+#Answer: The multiple regression model explains around 18.7% of the variation
+# in Airbnb prices. Holding other variables constant, the strongest coefficients
+# were Hotel room (+$5,572.82), Kalorama Heights (+$1,137.51), Superhost (-$219.91),
+# and accommodates (+$200.82 per additional guest). Based on the plots, we can
+# see signs that the dependent variables and the residuals that are correlated
+# with the outliers, are heavily skewed due to these outliers that are
+#highlighted in Questions 1 and 5. This regression model captures important
+# pricing patterns but is not reliable for precisely predicting the price of any
+# individual listing. If the extreme outliers were excluded,
+#the residual distribution and the model fit in general
+#might improve. However, because the model was not re-estimated
+# without these outliers, their exact effect on the regression results cannot
+# be confirmed from the current analysis. This model still shows 18.7%
+# of the variation in Airbnb prices which is actually adjusted
+#R squared = 0.179, and the residual standard error of $1,494.
+
+
+```
+
+```{r}
+# Question 8: Are there any multicollinearity concerns among the independent
+# variables selected for the multiple regression model of question 7? Explain.
+
+# Examine the structure of the independent variables included in the model
+
+str(airbnb[, c("beds", "bathrooms", "host_acceptance_rate", "avg_rating",
+               "room_type", "neighborhood", "superhost", "accommodates")])
+
+# Run cor on the columns to see any multicollinearity between two varaibles
+
+cor(airbnb[, c("beds", "bathrooms", "host_acceptance_rate",
+               "avg_rating", "accommodates")])
+
+# Most numerical variables have weak to moderate correlations.
+# However, beds and accommodates have a relatively strong positive
+# correlation of approximately 0.77. This indicates a potential
+# multicollinearity concern because these two variables may provide
+# overlapping information in the regression model.
+```
+# Question 9: Summary/Recommendation Section: Write a summary/recommendation
+# section based on your findings. In 1-2 paragraphs, provide an investment
+# recommendation or market analysis summary for Airbnb in Washington, DC, based
+# on the data you analyzed. Use insights from your analysis to justify your
+# recommendation. (Note: You should start your submitted report with this
+# summary.)
+*Your answer:*
+Our analysis of 1,830 Washington, DC Airbnb listings found an average nightly price of $222.50, with a 95% confidence interval from $146.87 to $298.12. Prices vary considerably across neighborhoods and room types. Although the Kalorama Heights–Hotel room combination had the highest average price and lowest variability, this result was based on only two listings, both priced at $50,000. Therefore, this result appears to be driven by extreme observations and should not be used independently as the basis for an investment decision.
+
+Georgetown entire-home/apartment listings showed the greatest price
+variability, indicating substantial pricing uncertainty within that market. The multiple regression model explained approximately 18.7% of the variation in price, suggesting that the included property characteristics provide some useful information but leave most price differences unexplained. Investors should prioritize neighborhood–room type combinations with adequate sample sizes and consider both expected price and price variability before investing.
